@@ -1,0 +1,58 @@
+name: Portable game
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/portable.yml', 'dist/Please-Remain-Pressurized.html']
+permissions:
+  contents: write
+concurrency: portable-game
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Package the standalone game
+        run: |
+          node --test
+          node build.js
+          git diff --exit-code -- dist
+          zip -j Please-Remain-Pressurized.zip dist/Please-Remain-Pressurized.html
+          unzip -t Please-Remain-Pressurized.zip
+          unzip Please-Remain-Pressurized.zip -d extracted
+      - name: Launch extracted HTML from disk in Chrome
+        run: |
+          python -m pip install playwright
+          python - <<'PY'
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as api:
+              browser = api.chromium.launch(channel="chrome")
+              page = browser.new_page()
+              page.set_default_timeout(8000)
+              errors = []
+              page.on("pageerror", lambda e: errors.append(str(e)))
+              page.goto(Path("extracted/Please-Remain-Pressurized.html").resolve().as_uri())
+              page.wait_for_function("document.querySelector('#room').textContent === 'Command'")
+              page.keyboard.down("a")
+              page.wait_for_function("document.querySelector('#prompt').textContent.includes('fuse')")
+              page.keyboard.up("a")
+              page.keyboard.press("e")
+              page.wait_for_function("document.querySelector('#job').textContent.includes('Expand')")
+              assert not errors, errors
+              browser.close()
+          PY
+      - name: Publish tested ZIP and downloadable HTML
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view portable >/dev/null 2>&1; then
+            gh release upload portable Please-Remain-Pressurized.zip dist/Please-Remain-Pressurized.html --clobber
+          else
+            gh release create portable Please-Remain-Pressurized.zip dist/Please-Remain-Pressurized.html --target "$GITHUB_SHA" --title "Please Remain Pressurized · Portable prototype" --notes "Download the ZIP, extract it and double-click Please-Remain-Pressurized.html. The portable assets refresh when the standalone build changes."
+          fi
+          gh release download portable -p '*.zip' -D verify
+          cmp Please-Remain-Pressurized.zip verify/Please-Remain-Pressurized.zip
