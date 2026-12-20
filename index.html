@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Please Remain Pressurized</title>
+<link rel="stylesheet" href="style.css">
+<header><b><i>///</i> PLEASE REMAIN PRESSURIZED</b><span id="mode">SOLO</span>
+<button id="network">Co-op</button><button id="save">Save</button></header>
+<main><section><canvas></canvas><div id="prompt"></div></section>
+<aside>
+<small>ORBITAL OPERATIONS &nbsp; / &nbsp; 01</small>
+<h2 id="room"></h2>
+<div id="stats"></div>
+<h3>WORK ORDER</h3><div id="job"></div>
+<h3>CONSTRUCTION</h3>
+<select id="type" aria-label="Module"></select>
+<div id="ports"></div>
+<p id="info"></p>
+</aside></main>
+<footer><span>WASD &nbsp; Move</span><button id="use">E &nbsp; Interact</button><button id="minus">−</button><button id="plus">+</button><span id="notice"></span></footer>
+<dialog><form method="dialog"><button>Close</button></form>
+<h2>Crew link</h2>
+<p>Exchange codes privately with a trusted friend. They contain network addresses. Direct links may fail on restricted networks.</p>
+<button id="host">Create invite</button> <button id="join">Answer invite</button>
+<p>Paste their invite or reply here</p>
+<textarea id="input" aria-label="Received code"></textarea>
+<button id="accept">Accept reply</button>
+<p>Your outgoing code</p>
+<textarea id="output" readonly aria-label="Outgoing code"></textarea>
+<button id="copy">Copy code</button>
+<p id="status">Host creates an invite. Guest pastes it and clicks Answer invite. Host pastes the guest’s code and clicks Accept reply.</p>
+<button id="leave">Disconnect</button>
+</dialog><script type="module" src="src/game.js"></script></html>
