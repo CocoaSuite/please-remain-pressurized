@@ -1,0 +1,473 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Please Remain Pressurized</title>
+<style>*{box-sizing:border-box}
+body{margin:0;background:#111720;color:#dce4ec;font:14px system-ui;height:100dvh;display:flex;flex-direction:column}
+header,footer{display:flex;align-items:center;gap:12px;padding:12px 20px;background:#161d27;border-block:1px solid #303a47}
+b{flex:1;letter-spacing:1.6px}i,#job,#notice{color:#ffbd69}
+small,h3,#mode,footer,#stats,#prompt{font: bold 12px monospace;letter-spacing:.6px}
+small,h3,p,footer{color:#9baaba}
+h3{margin:19px 0 10px;border-top:1px solid #354050;padding-top:14px}
+h2{margin:8px 0 14px}
+main{flex:1;min-height:0;display:flex}
+section{position:relative;flex:1;min-width:0}
+canvas{position:absolute;width:100%;height:100%;touch-action:none}
+aside{width:261px;padding:22px 18px;overflow:auto;border-left:1px solid #303a47}
+#stats div{margin:9px 0;color:#9aaabc}
+strong{float:right;color:#75dec8}
+button,select,textarea{background:#242d3a;color:#ecf0f3;border:1px solid #435063;padding:8px 12px;font:inherit;cursor:pointer}
+button:hover,select:hover{border-color:#f5ba66}
+button:disabled{opacity:.42;cursor:default}
+select,textarea{width:100%}
+#ports{display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:8px}
+#prompt{position:absolute;bottom:3%;left:50%;transform:translateX(-50%);white-space:nowrap;background:#141c29ee;padding:9px;color:#ffcb77}
+#prompt:empty{display:none}
+p,#job{line-height:1.5}
+dialog{background:#161d27;color:inherit;max-width:min(440px,97vw);border:1px solid #546173}
+dialog::backdrop{background:#02060aa8}
+form{float:right}
+@media(max-width:760px){header,footer{padding:6px;gap:5px;font-size:10px}main{flex-direction:column}aside{width:100%;max-height:34vh;padding:10px}small{display:none}h2,h3{margin:4px 0}#stats{display:flex;flex-wrap:wrap;gap:10px}strong{margin-left:6px}#ports{grid-template-columns:repeat(4,1fr)}}
+</style>
+<header><b><i>///</i> PLEASE REMAIN PRESSURIZED</b><span id="mode">SOLO</span>
+<button id="network">Co-op</button><button id="save">Save</button></header>
+<main><section><canvas></canvas><div id="prompt"></div></section>
+<aside>
+<small>ORBITAL OPERATIONS &nbsp; / &nbsp; 01</small>
+<h2 id="room"></h2>
+<div id="stats"></div>
+<h3>WORK ORDER</h3><div id="job"></div>
+<h3>CONSTRUCTION</h3>
+<select id="type" aria-label="Module"></select>
+<div id="ports"></div>
+<p id="info"></p>
+</aside></main>
+<footer><span>WASD &nbsp; Move</span><button id="use">E &nbsp; Interact</button><button id="minus">−</button><button id="plus">+</button><span id="notice"></span></footer>
+<dialog><form method="dialog"><button>Close</button></form>
+<h2>Crew link</h2>
+<p>Exchange codes privately with a trusted friend. They contain network addresses. Direct links may fail on restricted networks.</p>
+<button id="host">Create invite</button> <button id="join">Answer invite</button>
+<p>Paste their invite or reply here</p>
+<textarea id="input" aria-label="Received code"></textarea>
+<button id="accept">Accept reply</button>
+<p>Your outgoing code</p>
+<textarea id="output" readonly aria-label="Outgoing code"></textarea>
+<button id="copy">Copy code</button>
+<p id="status">Host creates an invite. Guest pastes it and clicks Answer invite. Host pastes the guest’s code and clicks Accept reply.</p>
+<button id="leave">Disconnect</button>
+</dialog><script>
+(()=>{
+"use strict";
+const W=288, H=216
+const plans={
+  Cargo:{cost:3,load:2,job:'Salvage plates'},
+  Solar:{cost:4,load:-12,job:'Connect array'},
+  Oxygen:{cost:4,load:4,job:'Connect scrubber'},
+  Quarters:{cost:2,load:2,job:'Connect bunks'},
+  Command:{load:3}, Reactor:{load:-20}, Airlock:{load:2}
+}
+const dirs=[[0,-1],[1,0],[0,1],[-1,0]]
+const key=(x,y)=>x+','+y
+const edge=(a,b)=>[a,b].sort().join('/')
+const cell=p=>key(Math.floor(p.x/W),Math.floor(p.y/H))
+const center=r=>({x:r.x*W+W/2,y:r.y*H+H/2})
+const consoleAt=r=>({x:center(r).x-55,y:r.y*H+51})
+const distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y)
+function room(x,y,type,online=true){
+  return {x,y,type,online,air:online?100:0,cool:0,fault:false}
+}
+function fresh(){
+  const s={version:1,rooms:{},doors:{},crew:{},plates:6,time:0,repairs:0,next:90,charge:100}
+  ;['Reactor','Command','Oxygen','Cargo','Airlock','Quarters'].forEach((t,i)=>{
+    const x=i%3,y=Math.floor(i/3)
+    s.rooms[key(x,y)]=room(x,y,t)
+    if(x)s.doors[edge(key(x-1,y),key(x,y))]=true
+    if(y)s.doors[edge(key(x,y-1),key(x,y))]=true
+  })
+  s.rooms['0,0'].fault=true
+  return s
+}
+function spawn(s,id){
+  s.crew[id]={...center(s.rooms['1,0']),hp:100,face:1}
+}
+function grid(s){
+  let supply=0,load=0
+  for(const r of Object.values(s.rooms)){
+    if(!r.online||r.fault)continue
+    const n=plans[r.type].load
+    if(n<0)supply-=n
+    else load+=n
+  }
+  return {supply,load,powered:supply>=load||s.charge>0}
+}
+function ports(s,r){
+  const c=center(r),a=key(r.x,r.y)
+  return dirs.map(([dx,dy],i)=>{
+    const x=r.x+dx,y=r.y+dy,b=key(x,y)
+    return {i,x:c.x+dx*W/2,y:c.y+dy*H/2,b,door:edge(a,b),target:[x,y]}
+  })
+}
+function near(s,p){
+  const r=s.rooms[cell(p)]
+  const list=ports(s,r).filter(t=>s.rooms[t.b]).map(t=>({...t,label:s.doors[t.door]?'Seal door':'Open door'}))
+  let label=!r.online?'Connect '+r.type:r.fault?'Replace fuse':r.type==='Cargo'?(r.cool>0?'Delivery in '+Math.ceil(r.cool)+'s':'Collect 3 plates'):r.type==='Command'?(r.cool>0?'Diagnostic in '+Math.ceil(r.cool)+'s':'Run diagnostic +1'):null
+  if(label)list.push({...consoleAt(r),label})
+  return list.filter(t=>distance(t,p)<68).sort((a,b)=>distance(a,p)-distance(b,p))[0]
+}
+function act(s,id,cmd){
+  const p=s.crew[id]
+  if(!p||!cmd)return
+  const r=s.rooms[cell(p)]
+  if(cmd.op==='build'){
+    const plan=Object.hasOwn(plans,cmd.type)&&plans[cmd.type]
+    const t=ports(s,r).find(t=>t.i===cmd.dir)
+    if(!t||s.rooms[t.b]||!r.online||!plan?.cost||s.plates<plan.cost)return
+    s.plates-=plan.cost
+    s.rooms[t.b]=room(...t.target,cmd.type,false)
+    s.doors[t.door]=false
+    return
+  }
+  if(cmd.op!=='use')return
+  const t=near(s,p)
+  if(!t)return
+  if(t.door){
+    if(s.doors[t.door]&&Object.values(s.crew).some(q=>distance(t,q)<20))return
+    s.doors[t.door]=!s.doors[t.door]
+  }else if(!r.online)r.online=true
+  else if(r.fault){r.fault=false;s.plates+=2;s.repairs++}
+  else if(r.type==='Cargo'&&r.cool<=0&&grid(s).powered){r.cool=60;s.plates+=3}
+  else if(r.type==='Command'&&r.cool<=0&&grid(s).powered){r.cool=120;s.plates++}
+}
+function valid(s,x,y){
+  const a=cell({x,y}),r=s.rooms[a]
+  if(!r)return false
+  const c=center(r),dx=Math.abs(c.x-x),dy=Math.abs(c.y-y)
+  if(Math.abs(c.x-x-55)<35&&y-r.y*H<78)return false
+  if(dx<W/2-21&&dy<H/2-21)return true
+  return ports(s,r).some(t=>s.doors[t.door]&&Math.abs(t.x-x)<22&&Math.abs(t.y-y)<22)
+}
+function tick(s,inputs,dt){
+  s.time+=dt
+  const rooms=Object.values(s.rooms)
+  if(s.time>=s.next){
+    s.next+=90
+    const pool=rooms.filter(r=>r.online&&!r.fault)
+    if(pool.length)pool[Math.floor(Math.random()*pool.length)].fault=true
+  }
+  const {supply,load,powered}=grid(s)
+  s.charge=Math.max(0,Math.min(100,s.charge+dt*(supply>=load?2:-2)))
+  const air={}
+  for(const [a,r] of Object.entries(s.rooms)){
+    r.cool=Math.max(0,r.cool-dt)
+    air[a]=powered&&r.online&&!r.fault&&r.type==='Oxygen'?18:-0.55
+  }
+  for(const [door,open] of Object.entries(s.doors)){
+    if(!open)continue
+    const [a,b]=door.split('/'), flow=(s.rooms[a].air-s.rooms[b].air)*0.45
+    air[a]-=flow;air[b]+=flow
+  }
+  for(const a in air)s.rooms[a].air=Math.max(0,Math.min(100,s.rooms[a].air+dt*air[a]))
+  for(const [id,p] of Object.entries(s.crew)){
+    const input=inputs[id]||{}
+    const x=Math.sign(Number(input.x)||0),y=Math.sign(Number(input.y)||0)
+    const v=dt*145/Math.max(1,Math.hypot(x,y))
+    if(x)p.face=x
+    if(valid(s,p.x+x*v,p.y))p.x+=x*v
+    if(valid(s,p.x,p.y+y*v))p.y+=y*v
+    p.hp=Math.min(100,p.hp+dt*(s.rooms[cell(p)].air<25?-5:2))
+    if(p.hp<=0)spawn(s,id)
+  }
+}
+
+
+const palette={Reactor:'#f39a50',Command:'#91b4ff',Oxygen:'#54dac9',Airlock:'#ead16d',Quarters:'#b99ade',Solar:'#f1ba52',Cargo:'#9ac485'}
+function renderer(canvas){
+  const c=canvas.getContext('2d')
+  function rect(x,y,w,h,color){c.fillStyle=color;c.fillRect(x,y,w,h)}
+  function label(msg,x,y,color,size=10){
+    c.fillStyle=color;c.font='bold '+size+'px monospace';c.textAlign='center';c.fillText(msg,x,y)
+  }
+  function panel(x,y,w,h,body,trim='#737f8c'){
+    rect(x-2,y-2,w+4,h+6,'#0c111b')
+    rect(x,y,w,h,body);rect(x,y,w,3,trim);rect(x,y+h-4,w,4,'#1c2330')
+  }
+  function machine(r,lamp){
+    const color=palette[r.type]
+    for(const x of [165,220]){
+      panel(x,17,49,42,'#424d5c')
+      for(let j=0;j<4;j++)rect(x+5,23+j*7,39,4,'#222a35')
+      for(let j=0;j<3;j++)rect(x+6+13*j,49,8,3,j?color:lamp)
+      for(let j=0;j<2;j++){
+        rect(x+10+17*j,59,9,16,'#111821')
+        rect(x+12+17*j,59,4,14,'#5c6872')
+      }
+    }
+    c.save();c.translate(-55,0)
+    panel(109,16,70,53,'#495665')
+    rect(115,22,58,35,'#0c1721')
+    if(r.type==='Reactor'||r.type==='Oxygen'){
+      for(let j=0;j<3;j++){
+        panel(121+j*17,25,12,31,'#33414e')
+        rect(123+j*17,29,8,21,lamp);rect(125+j*17,29,2,21,'#ffffff66')
+      }
+    }else{
+      for(let j=0;j<7;j++)rect(120+j*7,49-(j*11%21),4,3+j*11%21,lamp)
+    }
+    rect(118,60,32,3,'#222936');rect(158,60,13,3,lamp)
+    if(r.fault||!r.online)label(r.fault?'! FUSE':'LINK',144,87,lamp,12)
+    c.restore()
+  }
+  function drawRoom(s,r,powered){
+    c.save();c.translate(r.x*W,r.y*H)
+    const color=palette[r.type],lamp=r.fault?'#ff634e':!r.online?'#ffd66c':powered?color:'#35414b'
+    rect(0,0,W,H,'#0c121c')
+    panel(3,3,W-6,H-6,'#4e5968')
+    rect(11,11,W-22,H-22,'#171f2b')
+    for(let i=0;i<11;i++)for(let j=0;j<8;j++){
+      const x=12+i*24,y=12+j*24
+      rect(x,y,23,23,(i+j)%3?'#303a47':'#333e4b')
+      rect(x,y,23,1,'#46505b');rect(x+2,y+2,2,2,'#192230')
+      if(i===2||i===8)for(let k=0;k<5;k++)rect(x+7,y+2+k*4,9,2,'#222b36')
+    }
+    rect(16,190,64,4,color);rect(208,190,64,4,color)
+    label(r.type.toUpperCase(),144,162,'#a8b6c5',14)
+    label(Math.round(r.air)+'% AIR',144,177,r.air<40?'#ff8979':color)
+    machine(r,lamp)
+    for(const t of ports(s,r)){
+      c.save();c.translate(t.x-r.x*W,t.y-r.y*H);c.rotate(t.i*Math.PI/2)
+      if(s.rooms[t.b]){
+        const open=s.doors[t.door]
+        rect(-33,0,66,14,open?'#333e4b':'#141b25')
+        if(!open)panel(-31,0,62,9,'#895541','#f6af5a')
+        for(const x of [-39,31]){
+          rect(x,0,8,17,'#171e28');rect(x+2,5,4,9,open?'#73dac1':'#ff785f')
+        }
+      }else for(let i=-3;i<=3;i++)rect(i*8,4,4,5,'#b79b5e')
+      c.restore()
+    }
+    if(!powered||!r.online)rect(0,0,W,H,'#03081577')
+    const glow=c.createRadialGradient(89,43,2,89,43,113)
+    glow.addColorStop(0,lamp+'59');glow.addColorStop(1,lamp+'00')
+    rect(0,0,268,160,glow)
+    c.restore()
+  }
+  return (s,id,zoom)=>{
+    const w=canvas.width=canvas.clientWidth,h=canvas.height=canvas.clientHeight
+    rect(0,0,w,h,'#080d17')
+    for(let i=0;i<w*h/1700;i++)rect((i*907.3)%w,(i*i*31.7)%h,i%9?1:2,2,i%5?'#374459':'#94aec8')
+    const me=s.crew[id]
+    if(!me)return
+    const scale=Math.min(1.6,Math.max(.7,Math.min(w/955,h/550)))*zoom
+    const x=Math.abs(me.x-W*1.5)<W*1.5&&w/scale>=W*3?W*1.5:me.x
+    const y=me.y>=0&&me.y<H*2&&h/scale>=H*2?H:me.y
+    c.translate(Math.round(w/2-x*scale),Math.round(h/2-y*scale));c.scale(scale,scale)
+    const {powered}=grid(s)
+    for(const r of Object.values(s.rooms))drawRoom(s,r,powered)
+    for(const [key,p] of Object.entries(s.crew)){
+      const color=key===id?'#ffd070':'#7de1de'
+      c.save();c.translate(Math.round(p.x),Math.round(p.y))
+      label(key===id?'YOU':'P'+key,0,-24,color)
+      c.scale(p.face,1)
+      rect(-14,12,28,6,'#111927')
+      for(const x of [-9,2])panel(x,6,7,9,'#3b4453')
+      panel(-10,-5,20,16,color);rect(-5,-1,10,7,'#3a5262')
+      for(const x of [-14,10])panel(x,-3,4,11,color)
+      panel(-11,-18,22,16,'#e1e5df','#ffffff')
+      rect(-7,-15,18,10,'#152438');rect(-3,-14,12,4,'#6bb3c4');rect(2,-14,5,2,'#d7fafd')
+      c.restore()
+    }
+  }
+}
+
+// One ordered data channel per guest. Signaling is exchanged out of band.
+async function connect(offer,onOpen,onMessage,onClose,status){
+  const peer=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]})
+  let channel,closed=false
+  function close(){
+    if(closed)return
+    closed=true
+    peer.close()
+    onClose()
+  }
+  function bind(dc){
+    channel=dc
+    dc.onopen=()=>onOpen(link)
+    dc.onclose=close
+    dc.onmessage=e=>{
+      try{onMessage(JSON.parse(e.data))}catch{close()}
+    }
+  }
+  const link={close,accept:code=>peer.setRemoteDescription(JSON.parse(atob(code))),
+    send:data=>{
+      if(channel?.readyState==='open'&&channel.bufferedAmount<131072)channel.send(JSON.stringify(data))
+    }}
+  peer.onconnectionstatechange=()=>{if(peer.connectionState==='failed')close()}
+  try{
+    if(offer){
+      peer.ondatachannel=e=>bind(e.channel)
+      await link.accept(offer)
+    }else bind(peer.createDataChannel('station'))
+    status('Gathering network addresses…')
+    await peer.setLocalDescription()
+    if(peer.iceGatheringState!=='complete')await new Promise(resolve=>{
+      peer.onicegatheringstatechange=()=>{if(peer.iceGatheringState==='complete')resolve()}
+      setTimeout(resolve,3000)
+    })
+    link.code=btoa(JSON.stringify(peer.localDescription))
+    return link
+  }catch(e){close();throw e}
+}
+
+
+
+
+const $=id=>document.getElementById(id)
+const canvas=document.querySelector('canvas'),draw=renderer(canvas)
+const dialog=document.querySelector('dialog'),slot='prp.station.v1'
+let s=fresh(),id='1',zoom=1,guest,pending,serial=1
+const peers=new Map(),inputs={},keys=new Set()
+function notify(msg){$('notice').textContent=msg}
+try{
+  const saved=JSON.parse(localStorage.getItem(slot))
+  if(saved?.version===1&&saved.rooms['1,0'])s=saved
+}catch{notify('Save unavailable')}
+spawn(s,id)
+function save(){
+  if(guest)return
+  try{
+    localStorage.setItem(slot,JSON.stringify({...s,crew:{}}))
+    notify('Saved locally')
+  }catch{notify('Storage unavailable')}
+}
+$('save').onclick=save
+window.addEventListener('pagehide',save)
+setInterval(save,15000)
+function request(cmd){
+  if(guest)guest.send(cmd)
+  else act(s,id,cmd)
+}
+function use(){request({op:'use'})}
+$('use').onclick=use
+$('minus').onclick=()=>zoom=Math.max(.5,zoom-.2)
+$('plus').onclick=()=>zoom=Math.min(2,zoom+.2)
+onkeydown=e=>{
+  if(dialog.open)return
+  const k=e.key.toLowerCase()
+  if(k==='e'&&!e.repeat)use()
+  keys.add(k)
+}
+onkeyup=e=>keys.delete(e.key.toLowerCase())
+onblur=()=>keys.clear()
+let origin,stick={}
+canvas.onpointerdown=e=>{
+  canvas.setPointerCapture(e.pointerId)
+  origin={x:e.clientX,y:e.clientY}
+}
+canvas.onpointermove=e=>{
+  if(!origin)return
+  const axis=d=>Math.abs(d)>10?Math.sign(d):0
+  stick={x:axis(e.clientX-origin.x),y:axis(e.clientY-origin.y)}
+}
+canvas.onlostpointercapture=()=>{stick={};origin=null}
+for(const [type,plan] of Object.entries(plans)){
+  if(plan.cost)$('type').add(new Option(type+' · '+plan.cost+' plates',type))
+}
+const buttons=['North','East','South','West'].map((name,dir)=>{
+  const b=document.createElement('button')
+  b.textContent=name
+  b.onclick=()=>request({op:'build',dir,type:$('type').value})
+  $('ports').append(b)
+  return b
+})
+function ui(){
+  const p=s.crew[id]
+  if(!p)return
+  const r=s.rooms[cell(p)],g=grid(s),target=near(s,p)
+  $('room').textContent=r.type
+  $('mode').textContent=guest?'GUEST':peers.size?'HOST · '+(peers.size+1):'SOLO'
+  $('prompt').textContent=target?'[E] '+target.label:''
+  const stats={'Grid':Number(g.supply)+' / '+Number(g.load)+' kW','Battery':Math.floor(s.charge)+'%','Air':Math.round(r.air)+'%','Health':Math.ceil(p.hp),'Plates':Number(s.plates),'Repairs':Number(s.repairs)}
+  $('stats').innerHTML=Object.entries(stats).map(([k,v])=>'<div>'+k+'<strong>'+v+'</strong></div>').join('')
+  const rooms=Object.values(s.rooms),fault=rooms.find(t=>t.fault),built=rooms.find(t=>!t.online)
+  $('job').textContent=fault?'Replace fuse in '+fault.type+' ('+fault.x+', '+fault.y+'). Approach its upper console and press E. +2 plates.':
+    built?'Open the hatch with E, step inside '+built.type+' and connect its console.':
+    'Expand from an outer wall. Collect fresh plates at Cargo. Next inspection in '+Math.ceil(s.next-s.time)+'s.'
+  const plan=plans[$('type').value]
+  for(const t of ports(s,r))buttons[t.i].disabled=!!s.rooms[t.b]||!r.online||plan.cost>s.plates
+  $('info').textContent='Sector '+cell(p)+' · '+(plan.load<0?'Supplies ':'Draws ')+Math.abs(plan.load)+' kW. Choose a free wall to build. New rooms start with no air.'
+}
+$('network').onclick=()=>{keys.clear();dialog.showModal()}
+const status=msg=>$('status').textContent=msg
+$('copy').onclick=async()=>{
+  $('output').select()
+  try{await navigator.clipboard.writeText($('output').value)}catch{status('Copy the selected code manually.')}
+}
+$('leave').onclick=()=>{
+  pending?.close()
+  guest?.close()
+  for(const link of peers.values())link.close()
+  dialog.close()
+}
+async function pair(join){
+  const offer=$('input').value.trim()
+  if(guest||peers.size>=7||(join&&(!offer||peers.size)))return status('Check invite or disconnect existing crew first.')
+  pending?.close()
+  $('host').disabled=$('join').disabled=true
+  const pid=String(++serial)
+  let link
+  try{
+    link=await connect(join?offer:null,dc=>{
+      pending=null
+      if(join){
+        save();guest=dc;$('save').disabled=true
+      }else{
+        peers.set(pid,dc);spawn(s,pid)
+      }
+      $('input').value=$('output').value=''
+      status('Connected');notify('Crew linked');dialog.close()
+    },msg=>{
+      if(join){
+        if(msg.state&&msg.state.crew[msg.id]){s=msg.state;id=msg.id}
+      }else if(peers.has(pid)){
+        if(msg.op==='move')inputs[pid]={x:msg.x,y:msg.y,at:Date.now()}
+        else act(s,pid,msg)
+      }
+    },()=>{
+      if(link===pending)pending=null
+      if(guest&&guest===link)location.reload()
+      if(peers.delete(pid)){delete s.crew[pid];delete inputs[pid]}
+      status('Link closed. Create a fresh invitation to retry.')
+      notify('Link closed')
+    },status)
+    pending=link
+    $('output').value=link.code
+    status(join?'Send your reply to the host.':'Send this invite, then paste their reply above.')
+  }catch{status('Unable to negotiate. Check the code and network.')}
+  finally{$('host').disabled=$('join').disabled=false}
+}
+$('host').onclick=()=>pair(false)
+$('join').onclick=()=>pair(true)
+$('accept').onclick=async()=>{
+  try{
+    if(!pending)return status('Create an invite first.')
+    await pending.accept($('input').value.trim())
+    status('Connecting…')
+  }catch{status('Invalid reply. Check the code.')}
+}
+setInterval(()=>{
+  const move={op:'move',x:stick.x||keys.has('d')-keys.has('a'),y:stick.y||keys.has('s')-keys.has('w')}
+  if(guest)guest.send(move)
+  else{
+    inputs[id]=move
+    for(const [pid,link] of peers){
+      if(Date.now()-inputs[pid]?.at>400)delete inputs[pid]
+      link.send({id:pid,state:s})
+    }
+    tick(s,inputs,.05)
+  }
+  ui()
+},50)
+function frame(){draw(s,id,zoom);requestAnimationFrame(frame)}
+frame()
+
+})()
+</script></html>
