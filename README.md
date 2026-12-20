@@ -2,7 +2,7 @@
 
 An early top-down co-op game about keeping one expandable orbital station alive.
 
-[Download the portable HTML build](https://github.com/CocoaSuite/please-remain-pressurized/raw/refs/heads/main/dist/Please-Remain-Pressurized.html) and open it in a desktop browser. If GitHub shows the source, use Download raw file. No install or game server required. For more predictable save storage, serve the repository at a stable localhost address.
+[Download the game ZIP](https://github.com/CocoaSuite/please-remain-pressurized/releases/download/portable/Please-Remain-Pressurized.zip). Extract the ZIP and double-click **Please-Remain-Pressurized.html** in the extracted folder. On Windows, choose **Extract All** first. You can also [download the standalone HTML](https://github.com/CocoaSuite/please-remain-pressurized/releases/download/portable/Please-Remain-Pressurized.html) from the [portable release](https://github.com/CocoaSuite/please-remain-pressurized/releases/tag/portable). No install or game server required. For more predictable save storage, serve the repository at a stable localhost address.
 
 ## First repair
 
